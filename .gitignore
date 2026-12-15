@@ -1,1 +1,7 @@
 node_modules
+# Firebase
+.env*
+firebase-debug.log
+public/*.log
+.vscode/*
+node_modules/*
