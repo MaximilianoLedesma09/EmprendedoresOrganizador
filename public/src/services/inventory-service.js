@@ -1,3 +1,4 @@
+
 import {
   collection,
   addDoc,
@@ -8,27 +9,32 @@ import {
   deleteDoc,
   query,
   orderBy,
-  serverTimestamp
+  serverTimestamp,
+  deleteField
 } from 'firebase/firestore';
 
 import { db, auth } from './firebase-init.js';
 
 const COLLECTION_NAME = 'products';
 
-/*
- * Obtiene la referencia a la colección
- * de productos del usuario actual.
- *
- * Estructura:
- *
- * users/{uid}/products/{productId}
+/**
+ * Usuario autenticado.
  */
-const getProductsCollection = () => {
+const getCurrentUser = () => {
   const user = auth.currentUser;
 
   if (!user) {
     throw new Error('Usuario no autenticado.');
   }
+
+  return user;
+};
+
+/**
+ * Colección de productos del usuario.
+ */
+const getProductsCollection = () => {
+  const user = getCurrentUser();
 
   return collection(
     db,
@@ -38,35 +44,130 @@ const getProductsCollection = () => {
   );
 };
 
+/**
+ * Referencia individual.
+ */
+const getProductReference = (productId) => {
+  const user = getCurrentUser();
 
-/*
+  return doc(
+    db,
+    'users',
+    user.uid,
+    COLLECTION_NAME,
+    productId
+  );
+};
+
+/**
+ * Normalizar registros antiguos.
+ *
+ * Compatibilidad:
+ * unitCost -> cost
+ * salePrice -> price
+ */
+export const normalizeProduct = (data, id = null) => {
+  return {
+    id,
+
+    name: data.name || '',
+    description: data.description || '',
+    sku: data.sku || '',
+    category: data.category || '',
+
+    type: data.type || 'product',
+
+    imageURL: data.imageURL || '',
+
+    cost: Number(data.cost ?? data.unitCost ?? 0),
+    price: Number(data.price ?? data.salePrice ?? 0),
+
+    margin: Number(data.margin ?? 0),
+
+    stock: Number(data.stock ?? 0),
+    minStock: Number(data.minStock ?? 0),
+
+    notes: data.notes || '',
+
+    active: data.active !== false,
+
+    createdAt: data.createdAt || null,
+    updatedAt: data.updatedAt || null
+  };
+};
+
+/**
+ * Validar valores numéricos.
+ */
+const validateProduct = (data) => {
+  if (!data.name || !data.name.trim()) {
+    throw new Error('El nombre del producto es obligatorio.');
+  }
+
+  const numericFields = [
+    'cost',
+    'price',
+    'margin',
+    'stock',
+    'minStock'
+  ];
+
+  for (const field of numericFields) {
+    const value = Number(data[field] ?? 0);
+
+    if (!Number.isFinite(value) || value < 0) {
+      throw new Error(
+        `El campo ${field} debe ser un número válido y no negativo.`
+      );
+    }
+  }
+};
+
+/**
+ * Preparar datos para Firestore.
+ */
+const prepareProductData = (data) => {
+  const product = normalizeProduct(data);
+
+  validateProduct(product);
+
+  return {
+    name: product.name.trim(),
+    description: product.description.trim(),
+
+    sku: product.sku.trim(),
+    category: product.category.trim(),
+
+    type: product.type,
+
+    imageURL: product.imageURL,
+
+    cost: product.cost,
+    price: product.price,
+    margin: product.margin,
+
+    stock: product.stock,
+    minStock: product.minStock,
+
+    notes: product.notes.trim(),
+
+    active: product.active
+  };
+};
+
+/**
  * Crear producto.
  */
 export const createProduct = async (productData) => {
   const collectionRef = getProductsCollection();
 
-  const product = {
-    name: productData.name.trim(),
-    description: productData.description?.trim() || '',
-    category: productData.category?.trim() || '',
-    imageURL: productData.imageURL || '',
+  const product = prepareProductData(productData);
 
-    cost: Number(productData.cost) || 0,
-    price: Number(productData.price) || 0,
-
-    stock: Number(productData.stock) || 0,
-    minStock: Number(productData.minStock) || 0,
-
-    active: productData.active !== false,
-
+  const document = await addDoc(collectionRef, {
+    ...product,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
-  };
-
-  const document = await addDoc(
-    collectionRef,
-    product
-  );
+  });
 
   return {
     id: document.id,
@@ -74,8 +175,7 @@ export const createProduct = async (productData) => {
   };
 };
 
-
-/*
+/**
  * Obtener todos los productos.
  */
 export const getProducts = async () => {
@@ -86,34 +186,21 @@ export const getProducts = async () => {
     orderBy('createdAt', 'desc')
   );
 
-  const snapshot = await getDocs(
-    productsQuery
-  );
+  const snapshot = await getDocs(productsQuery);
 
-  return snapshot.docs.map(document => ({
-    id: document.id,
-    ...document.data()
-  }));
+  return snapshot.docs.map(document =>
+    normalizeProduct(
+      document.data(),
+      document.id
+    )
+  );
 };
 
-
-/*
- * Obtener un producto por ID.
+/**
+ * Obtener un producto.
  */
 export const getProduct = async (productId) => {
-  const user = auth.currentUser;
-
-  if (!user) {
-    throw new Error('Usuario no autenticado.');
-  }
-
-  const productRef = doc(
-    db,
-    'users',
-    user.uid,
-    COLLECTION_NAME,
-    productId
-  );
+  const productRef = getProductReference(productId);
 
   const snapshot = await getDoc(productRef);
 
@@ -121,82 +208,68 @@ export const getProduct = async (productId) => {
     return null;
   }
 
-  return {
-    id: snapshot.id,
-    ...snapshot.data()
-  };
+  return normalizeProduct(
+    snapshot.data(),
+    snapshot.id
+  );
 };
 
-
-/*
+/**
  * Actualizar producto.
+ *
+ * Convierte los campos antiguos al modelo nuevo.
  */
 export const updateProduct = async (
   productId,
   productData
 ) => {
-  const user = auth.currentUser;
+  const productRef = getProductReference(productId);
 
-  if (!user) {
-    throw new Error('Usuario no autenticado.');
+  const existingProduct = await getDoc(productRef);
+
+  if (!existingProduct.exists()) {
+    throw new Error('El producto no existe.');
   }
 
-  const productRef = doc(
-    db,
-    'users',
-    user.uid,
-    COLLECTION_NAME,
+  const existingData = normalizeProduct(
+    existingProduct.data(),
     productId
   );
 
-  const updates = {
-    name: productData.name.trim(),
-    description: productData.description?.trim() || '',
-    category: productData.category?.trim() || '',
-    imageURL: productData.imageURL || '',
-
-    cost: Number(productData.cost) || 0,
-    price: Number(productData.price) || 0,
-
-    stock: Number(productData.stock) || 0,
-    minStock: Number(productData.minStock) || 0,
-
-    active: productData.active !== false,
-
-    updatedAt: serverTimestamp()
+  const mergedData = {
+    ...existingData,
+    ...productData
   };
 
-  await updateDoc(
-    productRef,
-    updates
-  );
+  const product = prepareProductData(mergedData);
+
+  await updateDoc(productRef, {
+    ...product,
+
+    // Retirar campos del modelo anterior.
+    unitCost: deleteField(),
+    salePrice: deleteField(),
+
+    updatedAt: serverTimestamp()
+  });
 
   return {
     id: productId,
-    ...updates
+    ...product
   };
 };
 
-
-/*
+/**
  * Eliminar producto.
  */
-export const deleteProduct = async (
-  productId
-) => {
-  const user = auth.currentUser;
+export const deleteProduct = async (productId) => {
+  const productRef = getProductReference(productId);
 
-  if (!user) {
-    throw new Error('Usuario no autenticado.');
+  const snapshot = await getDoc(productRef);
+
+  if (!snapshot.exists()) {
+    throw new Error('El producto no existe.');
   }
-
-  const productRef = doc(
-    db,
-    'users',
-    user.uid,
-    COLLECTION_NAME,
-    productId
-  );
 
   await deleteDoc(productRef);
 
