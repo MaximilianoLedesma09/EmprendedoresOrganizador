@@ -164,12 +164,9 @@ export default function inventoryView() {
           return false;
         }
 
-        // Para revendedor, ocultar insumos (type === 'raw')
-        if (
-          config &&
-          config.businessType === 'revendedor' &&
-          product.type === 'raw'
-        ) {
+        // Los insumos ahora se administran exclusivamente en Materiales.
+        // Los registros históricos type='raw' no deben aparecer como productos.
+        if (product.type === 'raw') {
           return false;
         }
 
@@ -235,7 +232,7 @@ export default function inventoryView() {
             id="add-product-button"
             class="inventory-primary-button"
           >
-            ＋ Nuevo ${config.businessType === 'fabricante' ? 'insumo / producto' : 'producto'}
+            ＋ ${config.businessType === 'fabricante' ? 'Crear producto en Precios' : 'Nuevo producto'}
           </button>
 
         </header>
@@ -874,7 +871,7 @@ export default function inventoryView() {
 
         emptyButton.addEventListener(
           'click',
-          openCreateModal
+          handleAddProductClick
         );
 
       }
@@ -1161,6 +1158,14 @@ export default function inventoryView() {
    * ========================================================
    */
 
+  const handleAddProductClick = () => {
+    if (config?.businessType === 'fabricante') {
+      window.location.hash = '#prices';
+      return;
+    }
+    openCreateModal();
+  };
+
   const setupEvents = () => {
 
     container
@@ -1169,7 +1174,7 @@ export default function inventoryView() {
       )
       .addEventListener(
         'click',
-        openCreateModal
+        handleAddProductClick
       );
 
 
@@ -1369,6 +1374,9 @@ export default function inventoryView() {
       '#product-price'
     ).value = 0;
 
+    container.querySelector('#product-cost').readOnly = false;
+    container.querySelector('#product-price').readOnly = false;
+
 
     container.querySelector(
       '#modal-title'
@@ -1444,6 +1452,10 @@ export default function inventoryView() {
       '#product-price'
     ).value =
       product.price ?? 0;
+
+    const manufacturerMode = config?.businessType === 'fabricante';
+    container.querySelector('#product-cost').readOnly = manufacturerMode;
+    container.querySelector('#product-price').readOnly = manufacturerMode;
 
 
     container.querySelector(

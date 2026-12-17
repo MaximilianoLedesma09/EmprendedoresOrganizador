@@ -1,15 +1,18 @@
-// materials.js
 import { createAppLayout } from '../components/app-layout.js';
-import {
-  getBusinessConfig
-} from '../services/pricing-service.js';
+import { getBusinessConfig, formatCurrency } from '../services/pricing-service.js';
 import {
   getMaterials,
   createMaterial,
   updateMaterial,
   deleteMaterial
 } from '../services/materials-service.js';
-import { formatCurrency } from '../services/pricing-service.js';
+
+const escapeHtml = (value) => String(value ?? '')
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
+  .replaceAll('"', '&quot;')
+  .replaceAll("'", '&#039;');
 
 export default function materialsView() {
   const container = document.createElement('div');
@@ -17,43 +20,32 @@ export default function materialsView() {
 
   let config = null;
   let materials = [];
-  let editingMaterialId = null;
 
   const render = async () => {
     try {
       config = await getBusinessConfig();
-      materials = await getMaterials();
-
-      const isFabricante = config.businessType === 'fabricante';
-
-      container.innerHTML = `
-        <div class="materials-header">
-          <h2>🧵 Materiales e Insumos</h2>
-          ${isFabricante ? `
-            <button id="add-material-btn" class="primary-btn">+ Agregar material</button>
-          ` : ''}
-        </div>
-
-        ${!isFabricante ? `
+      if (config.businessType !== 'fabricante') {
+        container.innerHTML = `
+          <div class="materials-header"><h2>🧵 Materiales e Insumos</h2></div>
           <div class="empty-message">
-            <p>Esta sección es exclusiva para el <strong>modo fabricante</strong>.</p>
-            <p>Cambia el tipo de negocio en la configuración de precios para gestionar materiales e insumos.</p>
-          </div>
-        ` : `
-          <div id="materials-list"></div>
-        `}
-      `;
-
-      if (isFabricante) {
-        renderMaterialsList();
-        container.querySelector('#add-material-btn').addEventListener('click', () => {
-          showMaterialForm();
-        });
+            <p>Esta sección está disponible únicamente para negocios configurados como <strong>fabricante</strong>.</p>
+          </div>`;
+        return;
       }
 
+      materials = await getMaterials();
+      container.innerHTML = `
+        <div class="materials-header">
+          <div><h2>🧵 Materiales e Insumos</h2><p>Registrá los insumos que utilizás para fabricar tus productos.</p></div>
+          <button id="add-material-btn" class="primary-btn">+ Agregar material</button>
+        </div>
+        <div id="materials-list"></div>`;
+
+      container.querySelector('#add-material-btn').addEventListener('click', () => showMaterialForm());
+      renderMaterialsList();
     } catch (error) {
       console.error('Error cargando materiales:', error);
-      container.innerHTML = `<p>Error: ${error.message}</p>`;
+      container.innerHTML = `<p class="empty-message">No se pudieron cargar los materiales: ${escapeHtml(error.message)}</p>`;
     }
   };
 
@@ -61,170 +53,109 @@ export default function materialsView() {
     const list = container.querySelector('#materials-list');
     if (!list) return;
 
-    if (materials.length === 0) {
-      list.innerHTML = `<p class="empty-message">No hay materiales cargados todavía. Agregá el primero con el botón de arriba.</p>`;
+    if (!materials.length) {
+      list.innerHTML = '<p class="empty-message">Todavía no tenés materiales cargados. Agregá el primero para poder utilizarlos en tus productos.</p>';
       return;
     }
 
-    let html = `
-      <table class="prices-table">
-        <thead>
-          <tr>
-            <th>Nombre</th>
-            <th>Descripción</th>
-            <th>Precio unitario</th>
-            <th>Unidad de medida</th>
-            <th>Stock</th>
-            <th>Acciones</th>
-          </tr>
-        </thead>
-        <tbody>
-    `;
+    list.innerHTML = `
+      <div class="table-responsive">
+        <table class="prices-table">
+          <thead><tr>
+            <th>Material</th><th>Descripción</th><th>Costo unitario</th>
+            <th>Unidad</th><th>Stock disponible</th><th>Estado</th><th>Acciones</th>
+          </tr></thead>
+          <tbody>${materials.map((material) => `
+            <tr>
+              <td>${escapeHtml(material.name)}</td>
+              <td>${escapeHtml(material.description || '—')}</td>
+              <td>${formatCurrency(material.unitCost, config.currency)}</td>
+              <td>${escapeHtml(material.unitOfMeasure)}</td>
+              <td>${material.stock}</td>
+              <td>${material.active ? 'Activo' : 'Inactivo'}</td>
+              <td>
+                <button type="button" class="edit-btn" data-id="${material.id}" title="Editar">✏️</button>
+                <button type="button" class="delete-btn" data-id="${material.id}" title="Eliminar">🗑️</button>
+              </td>
+            </tr>`).join('')}</tbody>
+        </table>
+      </div>`;
 
-    materials.forEach(m => {
-      html += `
-        <tr>
-          <td>${escapeHtml(m.name)}</td>
-          <td>${escapeHtml(m.description)}</td>
-          <td>${formatCurrency(m.unitCost, config.currency)}</td>
-          <td>${escapeHtml(m.unitOfMeasure)}</td>
-          <td>${m.stock}</td>
-          <td>
-            <button data-id="${m.id}" class="edit-btn">✎</button>
-            <button data-id="${m.id}" class="delete-btn">🗑️</button>
-          </td>
-        </tr>
-      `;
-    });
-
-    html += `</tbody></table>`;
-    list.innerHTML = html;
-
-    list.querySelectorAll('.edit-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const material = materials.find(m => m.id === btn.dataset.id);
+    list.querySelectorAll('.edit-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const material = materials.find((item) => item.id === button.dataset.id);
         if (material) showMaterialForm(material);
       });
     });
 
-    list.querySelectorAll('.delete-btn').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        if (confirm('¿Seguro que querés eliminar este material?')) {
-          try {
-            await deleteMaterial(btn.dataset.id);
-            materials = await getMaterials();
-            renderMaterialsList();
-          } catch (error) {
-            alert('Error eliminando: ' + error.message);
-          }
+    list.querySelectorAll('.delete-btn').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const material = materials.find((item) => item.id === button.dataset.id);
+        if (!material) return;
+        if (!confirm(`¿Eliminar el material "${material.name}"? Los productos que ya lo utilizaron conservarán el costo histórico guardado.`)) return;
+        try {
+          await deleteMaterial(material.id);
+          materials = await getMaterials();
+          renderMaterialsList();
+        } catch (error) {
+          alert(`No se pudo eliminar el material: ${error.message}`);
         }
       });
     });
   };
 
-  const escapeHtml = (value) => {
-    return String(value ?? '')
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;')
-      .replaceAll("'", '&#039;');
-  };
-
   const showMaterialForm = (material = null) => {
-    const isEdit = !!material;
+    const isEdit = Boolean(material);
     const modal = document.createElement('div');
     modal.className = 'modal-overlay';
-
     modal.innerHTML = `
       <div class="modal-content">
-        <h3>${isEdit ? 'Editar' : 'Nuevo'} material</h3>
+        <h3>${isEdit ? 'Editar material' : 'Nuevo material'}</h3>
         <form id="material-form">
-          <div>
-            <label>Nombre *</label>
-            <input type="text" id="m-name" value="${escapeHtml(material?.name || '')}" required />
-          </div>
-          <div>
-            <label>Descripción</label>
-            <input type="text" id="m-description" value="${escapeHtml(material?.description || '')}" />
-          </div>
-          <div>
-            <label>Precio unitario *</label>
-            <input type="number" id="m-unit-cost" value="${material?.unitCost ?? 0}" min="0" step="0.01" required />
-          </div>
-          <div>
-            <label>Unidad de medida</label>
-            <input type="text" id="m-unit-measure" value="${escapeHtml(material?.unitOfMeasure || 'unidad')}" placeholder="ej: kg, litro, unidad" />
-          </div>
-          <div>
-            <label>Stock</label>
-            <input type="number" id="m-stock" value="${material?.stock ?? 0}" min="0" step="1" />
-          </div>
+          <div><label for="m-name">Nombre *</label><input id="m-name" type="text" maxlength="100" value="${escapeHtml(material?.name || '')}" required></div>
+          <div><label for="m-description">Descripción</label><input id="m-description" type="text" value="${escapeHtml(material?.description || '')}"></div>
+          <div><label for="m-unit-cost">Costo por unidad *</label><input id="m-unit-cost" type="number" min="0" step="0.01" value="${material?.unitCost ?? ''}" required></div>
+          <div><label for="m-unit-measure">Unidad de medida *</label><input id="m-unit-measure" type="text" value="${escapeHtml(material?.unitOfMeasure || 'unidad')}" placeholder="unidad, cm, metro, gramo..." required></div>
+          <div><label for="m-stock">Stock disponible</label><input id="m-stock" type="number" min="0" step="0.001" value="${material?.stock ?? 0}"></div>
+          <div><label><input id="m-active" type="checkbox" ${material?.active === false ? '' : 'checked'}> Material activo</label></div>
+          <p class="form-hint">El costo ingresado se guarda como costo unitario. No se aplica la calculadora de precios a los materiales.</p>
           <div class="modal-actions">
-            <button type="submit" class="primary-btn">${isEdit ? 'Actualizar' : 'Crear'}</button>
+            <button type="submit" class="primary-btn">${isEdit ? 'Guardar cambios' : 'Guardar material'}</button>
             <button type="button" id="cancel-modal">Cancelar</button>
-            ${isEdit ? `<button type="button" id="delete-in-modal" class="danger-btn">Eliminar</button>` : ''}
           </div>
         </form>
-      </div>
-    `;
+      </div>`;
+
     document.body.appendChild(modal);
+    const close = () => modal.remove();
+    modal.querySelector('#cancel-modal').addEventListener('click', close);
+    modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
 
-    modal.querySelector('#material-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-
+    modal.querySelector('#material-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
       const data = {
         name: modal.querySelector('#m-name').value.trim(),
         description: modal.querySelector('#m-description').value.trim(),
         unitCost: modal.querySelector('#m-unit-cost').value,
-        unitOfMeasure: modal.querySelector('#m-unit-measure').value.trim() || 'unidad',
-        stock: modal.querySelector('#m-stock').value
+        unitOfMeasure: modal.querySelector('#m-unit-measure').value.trim(),
+        stock: modal.querySelector('#m-stock').value,
+        active: modal.querySelector('#m-active').checked
       };
 
-      if (!data.name) return alert('El nombre es obligatorio');
-
       try {
-        if (isEdit) {
-          await updateMaterial(editingMaterialId, data);
-        } else {
-          await createMaterial(data);
-        }
-        modal.remove();
+        if (isEdit) await updateMaterial(material.id, data);
+        else await createMaterial(data);
+        close();
         materials = await getMaterials();
         renderMaterialsList();
       } catch (error) {
-        alert('Error guardando: ' + error.message);
+        alert(`No se pudo guardar el material: ${error.message}`);
       }
     });
+  };
 
   const destroy = () => {};
-
-  await render();
+  render();
   const layout = createAppLayout(container, '#materials');
-
-  return {
-    render,
-    destroy,
-    element: layout.element
-  };
+  return { render, destroy, element: layout.element };
 }
-
-    modal.querySelector('#cancel-modal').addEventListener('click', () => modal.remove());
-
-    if (isEdit) {
-      modal.querySelector('#delete-in-modal').addEventListener('click', async () => {
-        if (confirm('¿Eliminar este material?')) {
-          try {
-            await deleteMaterial(editingMaterialId);
-            modal.remove();
-            materials = await getMaterials();
-            renderMaterialsList();
-          } catch (error) {
-            alert('Error eliminando: ' + error.message);
-          }
-        }
-      });
-    }
-  };
-
-// Vista de gestión de materiales e insumos (modo fabricante).

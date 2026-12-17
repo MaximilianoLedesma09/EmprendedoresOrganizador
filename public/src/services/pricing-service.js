@@ -1,12 +1,6 @@
-
 import { db, auth } from './firebase-init.js';
-
-import {
-  doc,
-  getDoc,
-  setDoc
-} from 'firebase/firestore';
-
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { validatePriceAmount } from '../utils/validators.js';
 import {
   getProducts as getInventoryProducts,
   createProduct as createInventoryProduct,
@@ -14,28 +8,10 @@ import {
   deleteProduct as deleteInventoryProduct
 } from './inventory-service.js';
 
-import { validatePriceAmount } from '../utils/validators.js';
-
-/*
-|--------------------------------------------------------------------------
-| CONFIGURACIÓN DEL NEGOCIO
-|--------------------------------------------------------------------------
-*/
-
 const getBusinessConfigRef = () => {
   const user = auth.currentUser;
-
-  if (!user) {
-    throw new Error('Usuario no autenticado.');
-  }
-
-  return doc(
-    db,
-    'users',
-    user.uid,
-    'config',
-    'business'
-  );
+  if (!user) throw new Error('Usuario no autenticado.');
+  return doc(db, 'users', user.uid, 'config', 'business');
 };
 
 export const PRICING_DEFAULT = {
@@ -45,266 +21,172 @@ export const PRICING_DEFAULT = {
   fixedAdditionAbove: 1500
 };
 
+const DEFAULT_BUSINESS_CONFIG = {
+  businessType: 'revendedor',
+  currency: 'ARS',
+  defaultMargin: 30,
+  pricingConfig: { ...PRICING_DEFAULT }
+};
+
 export const getBusinessConfig = async () => {
-  const ref = getBusinessConfigRef();
-  const snapshot = await getDoc(ref);
+  const reference = getBusinessConfigRef();
+  const snapshot = await getDoc(reference);
 
-  if (snapshot.exists()) {
-    const config = snapshot.data();
-
-    return {
-      businessType: config.businessType || 'revendedor',
-      currency: config.currency || 'ARS',
-      defaultMargin: Number(config.defaultMargin ?? 30),
-
-      ...config,
-
-      pricingConfig: {
-        ...PRICING_DEFAULT,
-        ...(config.pricingConfig || {})
-      }
-    };
+  if (!snapshot.exists()) {
+    await setDoc(reference, DEFAULT_BUSINESS_CONFIG);
+    return { ...DEFAULT_BUSINESS_CONFIG, pricingConfig: { ...PRICING_DEFAULT } };
   }
 
-  const defaultConfig = {
-    businessType: 'revendedor',
-    currency: 'ARS',
-    defaultMargin: 30,
-    pricingConfig: { ...PRICING_DEFAULT }
+  const stored = snapshot.data();
+  return {
+    ...DEFAULT_BUSINESS_CONFIG,
+    ...stored,
+    pricingConfig: {
+      ...PRICING_DEFAULT,
+      ...(stored.pricingConfig || {})
+    }
   };
-
-  await setDoc(ref, defaultConfig);
-
-  return defaultConfig;
 };
 
 export const saveBusinessConfig = async (config) => {
-  const ref = getBusinessConfigRef();
-
   if (!config || typeof config !== 'object') {
-    throw new Error('Configuración inválida.');
+    throw new Error('La configuración del negocio no es válida.');
   }
 
-  await setDoc(ref, config, { merge: true });
+  const current = await getBusinessConfig();
+  const merged = {
+    ...current,
+    ...config,
+    pricingConfig: {
+      ...current.pricingConfig,
+      ...(config.pricingConfig || {})
+    }
+  };
 
-  return true;
+  if (!['fabricante', 'revendedor'].includes(merged.businessType)) {
+    throw new Error('El tipo de negocio no es válido.');
+  }
+
+  validatePricingConfig(merged.pricingConfig);
+  await setDoc(getBusinessConfigRef(), merged, { merge: true });
+  return merged;
 };
 
-/*
-|--------------------------------------------------------------------------
-| COMPATIBILIDAD CON LA INTERFAZ ANTERIOR
-|--------------------------------------------------------------------------
-|
-| Los productos se administran exclusivamente mediante
-| inventory-service.js.
-|
-| Estos adaptadores permiten mantener prices.js funcionando
-| mientras unificamos su interfaz.
-|--------------------------------------------------------------------------
-*/
+// Adaptadores de compatibilidad: la colección de productos se administra
+// exclusivamente desde inventory-service.js. Insumos nunca se guardan aquí.
+export const getProducts = async () => (await getInventoryProducts()).map((product) => ({
+  ...product,
+  unitCost: product.cost,
+  salePrice: product.price
+}));
 
-export const getProducts = async () => {
-  const products = await getInventoryProducts();
+export const createProduct = async (data) => createInventoryProduct({
+  ...data,
+  cost: data.cost ?? data.unitCost ?? 0,
+  price: data.price ?? data.salePrice ?? 0
+});
 
-  return products.map(product => ({
-    ...product,
-    unitCost: product.cost,
-    salePrice: product.price
-  }));
-};
+export const updateProduct = async (id, data) => updateInventoryProduct(id, {
+  ...data,
+  ...(data.cost !== undefined || data.unitCost !== undefined
+    ? { cost: data.cost ?? data.unitCost }
+    : {}),
+  ...(data.price !== undefined || data.salePrice !== undefined
+    ? { price: data.price ?? data.salePrice }
+    : {})
+});
 
-export const createProduct = async (data) => {
-  return createInventoryProduct({
-    ...data,
-    cost: data.cost ?? data.unitCost ?? 0,
-    price: data.price ?? data.salePrice ?? 0
-  });
-};
+export const deleteProduct = async (id) => deleteInventoryProduct(id);
 
-export const updateProduct = async (id, data) => {
-  return updateInventoryProduct(id, {
-    ...data,
-    cost: data.cost ?? data.unitCost,
-    price: data.price ?? data.salePrice
-  });
-};
-
-export const deleteProduct = async (id) => {
-  return deleteInventoryProduct(id);
-};
-
-/*
-|--------------------------------------------------------------------------
-| CONFIGURACIÓN DEL CÁLCULO DE PRECIOS
-|--------------------------------------------------------------------------
-*/
-
-let currentPricingConfig = {
-  ...PRICING_DEFAULT
-};
+let currentPricingConfig = { ...PRICING_DEFAULT };
 
 export const setPricingConfig = (config = {}) => {
   currentPricingConfig = {
-    multiplier: Number(
-      config.multiplier ?? PRICING_DEFAULT.multiplier
-    ),
-
-    threshold: Number(
-      config.threshold ?? PRICING_DEFAULT.threshold
-    ),
-
-    fixedAdditionBelow: Number(
-      config.fixedAdditionBelow ?? PRICING_DEFAULT.fixedAdditionBelow
-    ),
-
-    fixedAdditionAbove: Number(
-      config.fixedAdditionAbove ?? PRICING_DEFAULT.fixedAdditionAbove
-    )
+    multiplier: Number(config.multiplier ?? PRICING_DEFAULT.multiplier),
+    threshold: Number(config.threshold ?? PRICING_DEFAULT.threshold),
+    fixedAdditionBelow: Number(config.fixedAdditionBelow ?? PRICING_DEFAULT.fixedAdditionBelow),
+    fixedAdditionAbove: Number(config.fixedAdditionAbove ?? PRICING_DEFAULT.fixedAdditionAbove)
   };
+  validatePricingConfig(currentPricingConfig);
 };
 
-export const getPricingConfig = () => ({
-  ...currentPricingConfig
-});
+export const getPricingConfig = () => ({ ...currentPricingConfig });
 
-/*
-|--------------------------------------------------------------------------
-| VALIDACIÓN DE CONFIGURACIÓN COMERCIAL
-|--------------------------------------------------------------------------
-*/
-
-const validatePricingConfig = (config) => {
-  const fields = [
-    'multiplier',
-    'threshold',
-    'fixedAdditionBelow',
-    'fixedAdditionAbove'
-  ];
-
-  for (const field of fields) {
-    const value = Number(config[field]);
-
-    if (!Number.isFinite(value) || value < 0) {
-      throw new Error(
-        `El parámetro ${field} debe ser válido y no negativo.`
-      );
+function validatePricingConfig(config) {
+  for (const [field, value] of Object.entries(config)) {
+    if (!Number.isFinite(Number(value)) || Number(value) < 0) {
+      throw new Error(`El parámetro ${field} debe ser un número no negativo.`);
     }
   }
-};
+}
 
-/*
-|--------------------------------------------------------------------------
-| PRECIO SUGERIDO
-|--------------------------------------------------------------------------
-*/
-
-export const calcSuggestedPriceCommercial = (costBase) => {
-  const validationError = validatePriceAmount(
-    costBase,
-    'Costo base'
-  );
-
-  if (validationError) {
-    throw new Error(validationError);
-  }
-
-  const cost = Number(costBase);
+/**
+ * El umbral se compara contra el resultado costoBase * multiplicador,
+ * no contra el costo base original.
+ * options.roundUpToHundred se activa exclusivamente para fabricante.
+ */
+export const calcSuggestedPriceCommercial = (costBase, options = {}) => {
+  const validationError = validatePriceAmount(costBase, 'costo base');
+  if (validationError) throw new Error(validationError);
 
   validatePricingConfig(currentPricingConfig);
+  const cost = Number(costBase);
+  const intermediateValue = cost * currentPricingConfig.multiplier;
+  const fixedAdditionApplied = intermediateValue > currentPricingConfig.threshold
+    ? currentPricingConfig.fixedAdditionAbove
+    : currentPricingConfig.fixedAdditionBelow;
 
-  const {
-    multiplier,
-    threshold,
-    fixedAdditionBelow,
-    fixedAdditionAbove
-  } = currentPricingConfig;
+  const rawPrice = intermediateValue + fixedAdditionApplied;
+  const roundedPrice = options.roundUpToHundred
+    ? Math.ceil((rawPrice - Number.EPSILON) / 100) * 100
+    : Math.round(rawPrice * 100) / 100;
 
-  const fixedAddition =
-    cost > threshold
-      ? fixedAdditionAbove
-      : fixedAdditionBelow;
-
-  const suggestedPrice =
-    cost * multiplier + fixedAddition;
-
-  return Math.round(suggestedPrice * 100) / 100;
+  return roundedPrice;
 };
 
-/*
-|--------------------------------------------------------------------------
-| DESGLOSE DEL CÁLCULO
-|--------------------------------------------------------------------------
-*/
-
-export const calcSuggestedPriceBreakdown = (costBase) => {
-  const suggestedPrice =
-    calcSuggestedPriceCommercial(costBase);
+export const calcSuggestedPriceBreakdown = (costBase, options = {}) => {
+  const validationError = validatePriceAmount(costBase, 'costo base');
+  if (validationError) throw new Error(validationError);
 
   const cost = Number(costBase);
-
-  const {
-    multiplier,
-    threshold,
-    fixedAdditionBelow,
-    fixedAdditionAbove
-  } = currentPricingConfig;
-
-  const fixedAdditionApplied =
-    cost > threshold
-      ? fixedAdditionAbove
-      : fixedAdditionBelow;
-
-  const intermediateValue = cost * multiplier;
+  const intermediateValue = cost * currentPricingConfig.multiplier;
+  const thresholdWasExceeded = intermediateValue > currentPricingConfig.threshold;
+  const fixedAdditionApplied = thresholdWasExceeded
+    ? currentPricingConfig.fixedAdditionAbove
+    : currentPricingConfig.fixedAdditionBelow;
+  const rawPrice = intermediateValue + fixedAdditionApplied;
+  const suggestedPrice = options.roundUpToHundred
+    ? Math.ceil((rawPrice - Number.EPSILON) / 100) * 100
+    : Math.round(rawPrice * 100) / 100;
 
   return {
     costBase: cost,
-    multiplier,
-    threshold,
+    multiplier: currentPricingConfig.multiplier,
+    threshold: currentPricingConfig.threshold,
+    thresholdBase: intermediateValue,
+    thresholdWasExceeded,
     fixedAdditionApplied,
     intermediateValue,
+    rawPrice,
     suggestedPrice,
-
-    formulaLabel:
-      cost > threshold
-        ? `costo > ${threshold} ? costo * ${multiplier} + ${fixedAdditionAbove}`
-        : `costo <= ${threshold} ? costo * ${multiplier} + ${fixedAdditionBelow}`
+    roundedToHundred: Boolean(options.roundUpToHundred),
+    formulaLabel: thresholdWasExceeded
+      ? `${intermediateValue} > ${currentPricingConfig.threshold}: se agrega ${currentPricingConfig.fixedAdditionAbove}`
+      : `${intermediateValue} ≤ ${currentPricingConfig.threshold}: se agrega ${currentPricingConfig.fixedAdditionBelow}`
   };
 };
 
-/*
-|--------------------------------------------------------------------------
-| MARGEN Y GANANCIA
-|--------------------------------------------------------------------------
-*/
-
 export const calcMargin = (cost, salePrice) => {
   const c = Number(cost) || 0;
-  const s = Number(salePrice) || 0;
-
-  if (s === 0) return 0;
-
-  return Number(
-    (((s - c) / s) * 100).toFixed(2)
-  );
+  const price = Number(salePrice) || 0;
+  if (price === 0) return 0;
+  return Number((((price - c) / price) * 100).toFixed(2));
 };
 
-export const calcProfit = (cost, salePrice) => {
-  return Number(
-    ((Number(salePrice) || 0) -
-    (Number(cost) || 0)).toFixed(2)
-  );
-};
+export const calcProfit = (cost, salePrice) =>
+  Number(((Number(salePrice) || 0) - (Number(cost) || 0)).toFixed(2));
 
-/*
-|--------------------------------------------------------------------------
-| FORMATEO DE MONEDA
-|--------------------------------------------------------------------------
-*/
-
-export const formatCurrency = (
-  value,
-  currency = 'ARS'
-) => {
+export const formatCurrency = (value, currency = 'ARS') => {
   try {
     return new Intl.NumberFormat('es-AR', {
       style: 'currency',

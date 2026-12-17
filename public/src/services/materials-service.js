@@ -1,9 +1,3 @@
-// materials-service.js
-// Servicio para el registro de materiales e insumos (modo fabricante).
-//
-// Estructura en Firestore:
-// users/{uid}/materials/{materialId}
-
 import {
   collection,
   addDoc,
@@ -22,99 +16,101 @@ import { validatePriceAmount } from '../utils/validators.js';
 
 const COLLECTION_NAME = 'materials';
 
-/* Obtiene la referencia a la colección de materiales del usuario actual. */
-const getMaterialsCollection = () => {
+const getCurrentUser = () => {
   const user = auth.currentUser;
   if (!user) throw new Error('Usuario no autenticado.');
+  return user;
+};
+
+const getMaterialsCollection = () => {
+  const user = getCurrentUser();
   return collection(db, 'users', user.uid, COLLECTION_NAME);
 };
 
-/* Crear material. */
-export const createMaterial = async (materialData) => {
-  const collectionRef = getMaterialsCollection();
+const getMaterialReference = (materialId) => {
+  const user = getCurrentUser();
+  return doc(db, 'users', user.uid, COLLECTION_NAME, materialId);
+};
 
-  // Validar precio unitario
-  const costError = validatePriceAmount(materialData.unitCost, 'Costo unitario');
+const normalizeMaterial = (data, id) => ({
+  id,
+  name: data.name || '',
+  description: data.description || '',
+  unitOfMeasure: data.unitOfMeasure || 'unidad',
+  unitCost: Number(data.unitCost ?? 0),
+  stock: Number(data.stock ?? 0),
+  active: data.active !== false,
+  createdAt: data.createdAt || null,
+  updatedAt: data.updatedAt || null
+});
+
+const prepareMaterial = (data = {}) => {
+  const name = String(data.name ?? '').trim();
+  if (!name) throw new Error('El nombre del material es obligatorio.');
+
+  const costError = validatePriceAmount(data.unitCost, 'costo unitario');
   if (costError) throw new Error(costError);
 
-  // Validar stock no negativo
-  const stock = Number(materialData.stock) || 0;
-  if (stock < 0) throw new Error('El stock no puede ser negativo.');
+  const unitCost = Number(data.unitCost);
+  const stock = Number(data.stock ?? 0);
 
-  const material = {
-    name: materialData.name.trim(),
-    description: materialData.description?.trim() || '',
-    unitOfMeasure: materialData.unitOfMeasure || 'unidad',
-    unitCost: Number(materialData.unitCost) || 0,
-    stock: stock,
-    active: materialData.active !== false,
+  if (!Number.isFinite(stock) || stock < 0) {
+    throw new Error('El stock del material debe ser un número no negativo.');
+  }
+
+  return {
+    name,
+    description: String(data.description ?? '').trim(),
+    unitOfMeasure: String(data.unitOfMeasure ?? 'unidad').trim() || 'unidad',
+    unitCost,
+    stock,
+    active: data.active !== false
+  };
+};
+
+export const createMaterial = async (materialData) => {
+  const material = prepareMaterial(materialData);
+  const document = await addDoc(getMaterialsCollection(), {
+    ...material,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
-  };
-
-  const document = await addDoc(collectionRef, material);
+  });
   return { id: document.id, ...material };
 };
 
-/* Obtener todos los materiales. */
-export const getMaterials = async () => {
-  const collectionRef = getMaterialsCollection();
-  const materialsQuery = query(collectionRef, orderBy('name', 'asc'));
+export const getMaterials = async ({ includeInactive = true } = {}) => {
+  const materialsQuery = query(getMaterialsCollection(), orderBy('name', 'asc'));
   const snapshot = await getDocs(materialsQuery);
-  return snapshot.docs.map(document => ({ id: document.id, ...document.data() }));
+  const materials = snapshot.docs.map((item) => normalizeMaterial(item.data(), item.id));
+  return includeInactive ? materials : materials.filter((item) => item.active);
 };
 
-/* Obtener un material por ID. */
 export const getMaterial = async (materialId) => {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Usuario no autenticado.');
-  const materialRef = doc(db, 'users', user.uid, COLLECTION_NAME, materialId);
-  const snapshot = await getDoc(materialRef);
+  const snapshot = await getDoc(getMaterialReference(materialId));
   if (!snapshot.exists()) return null;
-  return { id: snapshot.id, ...snapshot.data() };
+  return normalizeMaterial(snapshot.data(), snapshot.id);
 };
 
-/* Actualizar material. */
 export const updateMaterial = async (materialId, materialData) => {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Usuario no autenticado.');
+  const reference = getMaterialReference(materialId);
+  const snapshot = await getDoc(reference);
+  if (!snapshot.exists()) throw new Error('El material no existe.');
 
-  // Validar precio unitario si se proporciona
-  if (materialData.unitCost !== undefined) {
-    const costError = validatePriceAmount(materialData.unitCost, 'Costo unitario');
-    if (costError) throw new Error(costError);
-  }
+  const current = normalizeMaterial(snapshot.data(), materialId);
+  const material = prepareMaterial({ ...current, ...materialData });
 
-  // Validar stock no negativo si se proporciona
-  if (materialData.stock !== undefined) {
-    const stock = Number(materialData.stock);
-    if (stock < 0) throw new Error('El stock no puede ser negativo.');
-  }
-
-  const materialRef = doc(db, 'users', user.uid, COLLECTION_NAME, materialId);
-
-  const updates = {
-    name: materialData.name?.trim(),
-    description: materialData.description?.trim() || '',
-    unitOfMeasure: materialData.unitOfMeasure || 'unidad',
-    unitCost: materialData.unitCost !== undefined ? Number(materialData.unitCost) || 0 : undefined,
-    stock: materialData.stock !== undefined ? Number(materialData.stock) || 0 : undefined,
-    active: materialData.active !== false,
+  await updateDoc(reference, {
+    ...material,
     updatedAt: serverTimestamp()
-  };
+  });
 
-  // Eliminar campos undefined para no sobrescribir con undefined
-  Object.keys(updates).forEach(key => updates[key] === undefined && delete updates[key]);
-
-  await updateDoc(materialRef, updates);
-  return { id: materialId, ...updates };
+  return { id: materialId, ...material };
 };
 
-/* Eliminar material. */
 export const deleteMaterial = async (materialId) => {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Usuario no autenticado.');
-  const materialRef = doc(db, 'users', user.uid, COLLECTION_NAME, materialId);
-  await deleteDoc(materialRef);
+  const reference = getMaterialReference(materialId);
+  const snapshot = await getDoc(reference);
+  if (!snapshot.exists()) throw new Error('El material no existe.');
+  await deleteDoc(reference);
   return true;
 };
