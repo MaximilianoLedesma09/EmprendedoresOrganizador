@@ -1,3 +1,4 @@
+import { createAppLayout } from '../components/app-layout.js';
 import {
   getBusinessConfig,
   saveBusinessConfig,
@@ -418,6 +419,12 @@ export default async function pricesView() {
     });
   };
 
+   const layout =
+    createAppLayout(
+      container,
+      '#prices'
+    );
+
   await render();
-  return { render, destroy: () => {}, element: container };
+  return { render, destroy: () => {}, element: layout.element };
 }
