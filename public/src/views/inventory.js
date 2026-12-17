@@ -8,6 +8,11 @@ import {
 } from '../services/inventory-service.js';
 
 import { getBusinessConfig } from '../services/pricing-service.js';
+import {
+  validateImageFile,
+  uploadEntityImage,
+  deleteFile
+} from '../services/storage-service.js';
 
 
 export default function inventoryView() {
@@ -27,6 +32,9 @@ export default function inventoryView() {
   let searchTerm = '';
 
   let editingProductId = null;
+  let selectedProductImageFile = null;
+  let removeCurrentProductImage = false;
+  let productImagePreviewURL = '';
 
 
   /*
@@ -625,6 +633,18 @@ export default function inventoryView() {
                 />
 
               </div>
+
+
+              <section class="image-upload-section inventory-image-upload">
+                <label for="product-image">Imagen representativa <span>(opcional)</span></label>
+                <input id="product-image" type="file" accept="image/jpeg,image/png,image/webp" />
+                <p class="form-hint">JPG, PNG o WEBP. Máximo 5 MB.</p>
+                <div id="product-image-preview" class="image-upload-preview">
+                  <span>📦</span><small>Sin imagen seleccionada</small>
+                </div>
+                <button type="button" id="remove-product-image" class="image-remove-btn" hidden>Quitar imagen</button>
+                <p id="product-image-message" class="form-message" role="status"></p>
+              </section>
 
 
               <div
@@ -1274,6 +1294,39 @@ export default function inventoryView() {
         handleProductSubmit
       );
 
+    const imageInput = container.querySelector('#product-image');
+    const imagePreview = container.querySelector('#product-image-preview');
+    const removeImageButton = container.querySelector('#remove-product-image');
+    imageInput.addEventListener('change', () => {
+      const file = imageInput.files?.[0] || null;
+      if (!file) return;
+      try {
+        validateImageFile(file);
+        selectedProductImageFile = file;
+        removeCurrentProductImage = false;
+        if (productImagePreviewURL) URL.revokeObjectURL(productImagePreviewURL);
+        productImagePreviewURL = URL.createObjectURL(file);
+        imagePreview.innerHTML = `<img src="${productImagePreviewURL}" alt="Vista previa del producto">`;
+        imagePreview.classList.add('has-image');
+        removeImageButton.hidden = false;
+        container.querySelector('#product-image-message').textContent = '';
+      } catch (error) {
+        imageInput.value = '';
+        selectedProductImageFile = null;
+        container.querySelector('#product-image-message').textContent = error.message;
+      }
+    });
+    removeImageButton.addEventListener('click', () => {
+      selectedProductImageFile = null;
+      imageInput.value = '';
+      if (productImagePreviewURL) URL.revokeObjectURL(productImagePreviewURL);
+      productImagePreviewURL = '';
+      removeCurrentProductImage = true;
+      imagePreview.innerHTML = '<span>📦</span><small>Sin imagen seleccionada</small>';
+      imagePreview.classList.remove('has-image');
+      removeImageButton.hidden = true;
+    });
+
 
     const costInput =
       container.querySelector(
@@ -1353,6 +1406,15 @@ export default function inventoryView() {
 
 
     form.reset();
+    selectedProductImageFile = null;
+    removeCurrentProductImage = false;
+    if (productImagePreviewURL) URL.revokeObjectURL(productImagePreviewURL);
+    productImagePreviewURL = '';
+    container.querySelector('#product-image').value = '';
+    container.querySelector('#product-image-preview').innerHTML = '<span>📦</span><small>Sin imagen seleccionada</small>';
+    container.querySelector('#product-image-preview').classList.remove('has-image');
+    container.querySelector('#remove-product-image').hidden = true;
+    container.querySelector('#product-image-message').textContent = '';
 
 
     container.querySelector(
@@ -1453,6 +1515,19 @@ export default function inventoryView() {
     ).value =
       product.price ?? 0;
 
+    selectedProductImageFile = null;
+    removeCurrentProductImage = false;
+    if (productImagePreviewURL) URL.revokeObjectURL(productImagePreviewURL);
+    productImagePreviewURL = '';
+    container.querySelector('#product-image').value = '';
+    const imagePreview = container.querySelector('#product-image-preview');
+    imagePreview.innerHTML = product.imageURL
+      ? `<img src="${escapeHtml(product.imageURL)}" alt="${escapeHtml(product.name)}">`
+      : '<span>📦</span><small>Sin imagen seleccionada</small>';
+    imagePreview.classList.toggle('has-image', Boolean(product.imageURL));
+    container.querySelector('#remove-product-image').hidden = !product.imageURL;
+    container.querySelector('#product-image-message').textContent = '';
+
     const manufacturerMode = config?.businessType === 'fabricante';
     container.querySelector('#product-cost').readOnly = manufacturerMode;
     container.querySelector('#product-price').readOnly = manufacturerMode;
@@ -1513,6 +1588,10 @@ export default function inventoryView() {
 
     updateModalState(false);
 
+    if (productImagePreviewURL) URL.revokeObjectURL(productImagePreviewURL);
+    productImagePreviewURL = '';
+    selectedProductImageFile = null;
+    removeCurrentProductImage = false;
     editingProductId = null;
 
   };
@@ -1625,36 +1704,46 @@ export default function inventoryView() {
         'Guardando en Firebase...';
 
 
-      if (editingProductId) {
-
-        const existingProduct =
-          products.find(
-            product =>
-              product.id ===
-              editingProductId
-          );
-
-
-        productData.imageURL =
-          existingProduct?.imageURL ||
-          '';
-
-
-        await updateProduct(
-          editingProductId,
-          productData
-        );
-
-      } else {
-
-        productData.imageURL = '';
-
-        await createProduct(
-          productData
-        );
-
+      if (selectedProductImageFile) {
+        validateImageFile(selectedProductImageFile);
       }
 
+      const submitButton = container.querySelector('#product-form button[type="submit"]');
+      submitButton.disabled = true;
+
+      let savedProduct;
+      const existingProduct = editingProductId
+        ? products.find((product) => product.id === editingProductId)
+        : null;
+
+      if (editingProductId) {
+        savedProduct = await updateProduct(editingProductId, productData);
+      } else {
+        savedProduct = await createProduct(productData);
+        editingProductId = savedProduct.id;
+      }
+
+      const oldImagePath = existingProduct?.imagePath || existingProduct?.imageURL || '';
+      if (selectedProductImageFile) {
+        message.textContent = 'Subiendo imagen...';
+        const uploaded = await uploadEntityImage('products', savedProduct.id, selectedProductImageFile);
+        try {
+          await updateProduct(savedProduct.id, uploaded);
+        } catch (saveImageError) {
+          try { await deleteFile(uploaded.imagePath); } catch {}
+          throw saveImageError;
+        }
+        if (oldImagePath) {
+          try { await deleteFile(oldImagePath); }
+          catch (cleanupError) { console.warn('No se pudo eliminar la imagen anterior:', cleanupError); }
+        }
+      } else if (removeCurrentProductImage && existingProduct) {
+        await updateProduct(savedProduct.id, { imageURL: '', imagePath: '' });
+        if (oldImagePath) {
+          try { await deleteFile(oldImagePath); }
+          catch (cleanupError) { console.warn('No se pudo eliminar la imagen anterior:', cleanupError); }
+        }
+      }
 
       closeModal();
 
@@ -1670,6 +1759,8 @@ export default function inventoryView() {
 
       message.textContent =
         `No se pudo guardar: ${error.message}`;
+      const submitButton = container.querySelector('#product-form button[type="submit"]');
+      if (submitButton) submitButton.disabled = false;
 
     }
 

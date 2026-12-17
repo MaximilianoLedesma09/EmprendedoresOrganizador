@@ -1876,3 +1876,128 @@ a {
   border: 1px solid var(--color-border-light);
   background: var(--color-background);
 }
+
+/* =========================================================
+   IMÁGENES REPRESENTATIVAS DE PRODUCTOS Y MATERIALES
+   ========================================================= */
+.image-upload-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--border-color, #dedede);
+  border-radius: 12px;
+  background: var(--surface-secondary, rgba(127, 127, 127, 0.05));
+}
+
+.image-upload-section > label {
+  font-weight: 600;
+}
+
+.image-upload-section > label span {
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.image-upload-section input[type="file"] {
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border-color, #dedede);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+}
+
+.image-upload-preview {
+  display: flex;
+  min-height: 116px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 7px;
+  overflow: hidden;
+  border: 1px dashed var(--border-color, #bdbdbd);
+  border-radius: 10px;
+  color: var(--text-secondary, #777);
+  background: var(--surface, rgba(127, 127, 127, 0.04));
+}
+
+.image-upload-preview > span {
+  font-size: 2rem;
+}
+
+.image-upload-preview small {
+  font-size: 0.82rem;
+}
+
+.image-upload-preview img {
+  display: block;
+  width: 100%;
+  max-height: 230px;
+  object-fit: contain;
+}
+
+.image-upload-preview.has-image {
+  border-style: solid;
+}
+
+.image-remove-btn {
+  align-self: flex-start;
+  border: 0;
+  padding: 6px 0;
+  color: #c0392b;
+  background: transparent;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.image-remove-btn[hidden] {
+  display: none !important;
+}
+
+.entity-image-thumb,
+.entity-image-placeholder {
+  display: inline-flex;
+  width: 54px;
+  height: 54px;
+  align-items: center;
+  justify-content: center;
+  object-fit: cover;
+  border-radius: 9px;
+  border: 1px solid var(--border-color, #dedede);
+  background: var(--surface-secondary, #f5f5f5);
+  vertical-align: middle;
+}
+
+.entity-image-placeholder {
+  font-size: 1.35rem;
+}
+
+.form-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  opacity: 0.72;
+}
+
+.form-message {
+  min-height: 1.2em;
+  margin: 0;
+  color: #b45309;
+  font-size: 0.85rem;
+}
+
+.inventory-image-upload {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 600px) {
+  .image-upload-section {
+    padding: 10px;
+  }
+
+  .entity-image-thumb,
+  .entity-image-placeholder {
+    width: 44px;
+    height: 44px;
+  }
+}

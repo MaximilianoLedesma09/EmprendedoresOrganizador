@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 
 import { db, auth } from './firebase-init.js';
+import { deleteFile } from './storage-service.js';
 
 const COLLECTION_NAME = 'products';
 
@@ -49,6 +50,7 @@ export const normalizeProduct = (data = {}, id = null) => {
     category: data.category || '',
     type: data.type || 'product',
     imageURL: data.imageURL || '',
+    imagePath: data.imagePath || '',
     cost,
     price,
     unitCost: cost,
@@ -89,6 +91,7 @@ const prepareProductData = (data = {}) => {
     category: String(data.category ?? '').trim(),
     type: data.type || 'product',
     imageURL: String(data.imageURL ?? ''),
+    imagePath: String(data.imagePath ?? ''),
     cost,
     price,
     margin,
@@ -162,5 +165,10 @@ export const deleteProduct = async (productId) => {
   const snapshot = await getDoc(productRef);
   if (!snapshot.exists()) throw new Error('El producto no existe.');
   await deleteDoc(productRef);
+  try {
+    await deleteFile(snapshot.data().imagePath || snapshot.data().imageURL || '');
+  } catch (error) {
+    console.warn('El producto se eliminó, pero no se pudo borrar su imagen de Storage:', error);
+  }
   return true;
 };

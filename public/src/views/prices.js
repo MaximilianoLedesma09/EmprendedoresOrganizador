@@ -15,6 +15,11 @@ import {
   formatCurrency
 } from '../services/pricing-service.js';
 import { getMaterials } from '../services/materials-service.js';
+import {
+  validateImageFile,
+  uploadEntityImage,
+  deleteFile
+} from '../services/storage-service.js';
 
 const escapeHtml = (value) => String(value ?? '')
   .replaceAll('&', '&amp;')
@@ -166,7 +171,7 @@ export default async function pricesView() {
       <div class="table-responsive">
         <table class="prices-table">
           <thead><tr>
-            <th>Producto</th><th>SKU</th><th>Costo base</th>
+            <th>Imagen</th><th>Producto</th><th>SKU</th><th>Costo base</th>
             ${isManufacturer ? '<th>Insumos</th>' : '<th>Margen (%)</th>'}
             <th>Precio sugerido</th><th>Precio de venta</th><th>Ganancia unitaria</th><th>Stock</th><th>Acciones</th>
           </tr></thead>
@@ -178,6 +183,9 @@ export default async function pricesView() {
             const profit = calcProfit(cost, salePrice);
             const composition = Array.isArray(product.materials) ? product.materials : [];
             return `<tr>
+              <td>${product.imageURL
+                ? `<img class="entity-image-thumb" src="${escapeHtml(product.imageURL)}" alt="${escapeHtml(product.name)}" loading="lazy">`
+                : '<span class="entity-image-placeholder" aria-label="Sin imagen">📦</span>'}</td>
               <td>${escapeHtml(product.name)}</td>
               <td>${escapeHtml(product.sku || '—')}</td>
               <td>${formatCurrency(cost, config.currency)}</td>
@@ -237,6 +245,11 @@ export default async function pricesView() {
     modal.className = 'modal-overlay';
     const initialMaterials = Array.isArray(product?.materials) ? product.materials : [];
     const initialCost = Number(product?.cost ?? product?.unitCost ?? 0);
+    const initialImage = product?.imageURL || '';
+    let selectedImageFile = null;
+    let removeCurrentImage = false;
+    let createdProductId = null;
+    let previewURL = '';
 
     modal.innerHTML = `
       <div class="modal-content">
@@ -245,6 +258,17 @@ export default async function pricesView() {
           <div><label for="p-name">Nombre *</label><input id="p-name" type="text" maxlength="120" value="${escapeHtml(product?.name || '')}" required></div>
           <div><label for="p-sku">SKU / Código</label><input id="p-sku" type="text" value="${escapeHtml(product?.sku || '')}"></div>
           <div><label for="p-category">Categoría</label><input id="p-category" type="text" value="${escapeHtml(product?.category || '')}"></div>
+          <section class="image-upload-section">
+            <label for="p-image">Imagen representativa <span>(opcional)</span></label>
+            <input id="p-image" type="file" accept="image/jpeg,image/png,image/webp">
+            <p class="form-hint">JPG, PNG o WEBP. Máximo 5 MB.</p>
+            <div class="image-upload-preview ${initialImage ? 'has-image' : ''}" id="p-image-preview">
+              ${initialImage
+                ? `<img src="${escapeHtml(initialImage)}" alt="Imagen actual del producto">`
+                : '<span>📦</span><small>Sin imagen seleccionada</small>'}
+            </div>
+            <button type="button" id="p-remove-image" class="image-remove-btn" ${initialImage ? '' : 'hidden'}>Quitar imagen</button>
+          </section>
           ${isManufacturer ? `
             <section class="product-composition">
               <h4>Composición del producto</h4>
@@ -270,7 +294,50 @@ export default async function pricesView() {
       </div>`;
 
     document.body.appendChild(modal);
-    const close = () => modal.remove();
+    const imageInput = modal.querySelector('#p-image');
+    const imagePreview = modal.querySelector('#p-image-preview');
+    const removeImageButton = modal.querySelector('#p-remove-image');
+    const formMessage = document.createElement('p');
+    formMessage.className = 'form-message';
+    formMessage.id = 'p-image-message';
+    imagePreview.after(formMessage);
+
+    const revokeImagePreview = () => {
+      if (previewURL) URL.revokeObjectURL(previewURL);
+      previewURL = '';
+    };
+    const close = () => {
+      revokeImagePreview();
+      modal.remove();
+    };
+    imageInput.addEventListener('change', () => {
+      const file = imageInput.files?.[0] || null;
+      if (!file) return;
+      try {
+        validateImageFile(file);
+        selectedImageFile = file;
+        removeCurrentImage = false;
+        revokeImagePreview();
+        previewURL = URL.createObjectURL(file);
+        imagePreview.innerHTML = `<img src="${previewURL}" alt="Vista previa de la imagen">`;
+        imagePreview.classList.add('has-image');
+        removeImageButton.hidden = false;
+        formMessage.textContent = '';
+      } catch (error) {
+        imageInput.value = '';
+        selectedImageFile = null;
+        formMessage.textContent = error.message;
+      }
+    });
+    removeImageButton.addEventListener('click', () => {
+      selectedImageFile = null;
+      imageInput.value = '';
+      revokeImagePreview();
+      removeCurrentImage = Boolean(initialImage);
+      imagePreview.innerHTML = '<span>📦</span><small>Sin imagen seleccionada</small>';
+      imagePreview.classList.remove('has-image');
+      removeImageButton.hidden = true;
+    });
     modal.querySelector('#cancel-modal').addEventListener('click', close);
     modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
 
@@ -407,14 +474,51 @@ export default async function pricesView() {
           materials: isManufacturer ? composition : []
         };
 
-        if (isEdit) await updateProduct(product.id, data);
-        else await createProduct(data);
+        if (selectedImageFile) validateImageFile(selectedImageFile);
+        const submitButton = modal.querySelector('button[type="submit"]');
+        submitButton.disabled = true;
+        formMessage.textContent = 'Guardando producto...';
+
+        let savedProduct;
+        if (isEdit || createdProductId) {
+          savedProduct = await updateProduct(product?.id || createdProductId, data);
+        } else {
+          savedProduct = await createProduct(data);
+          createdProductId = savedProduct.id;
+        }
+
+        const oldImagePath = product?.imagePath || product?.imageURL || '';
+        if (selectedImageFile) {
+          formMessage.textContent = 'Subiendo imagen...';
+          const uploaded = await uploadEntityImage('products', savedProduct.id, selectedImageFile);
+          try {
+            await updateProduct(savedProduct.id, uploaded);
+          } catch (saveImageError) {
+            try { await deleteFile(uploaded.imagePath); } catch {}
+            throw saveImageError;
+          }
+          if (oldImagePath) {
+            try { await deleteFile(oldImagePath); }
+            catch (cleanupError) { console.warn('No se pudo eliminar la imagen anterior:', cleanupError); }
+          }
+        } else if (removeCurrentImage && isEdit) {
+          await updateProduct(savedProduct.id, { imageURL: '', imagePath: '' });
+          if (oldImagePath) {
+            try { await deleteFile(oldImagePath); }
+            catch (cleanupError) { console.warn('No se pudo eliminar la imagen anterior:', cleanupError); }
+          }
+        }
 
         close();
         await refreshData();
         renderProductsList();
       } catch (error) {
-        alert(`No se pudo guardar el producto: ${error.message}`);
+        console.error('Error guardando producto:', error);
+        formMessage.textContent = `No se pudo completar el guardado: ${error.message}`;
+        const submitButton = modal.querySelector('button[type="submit"]');
+        if (submitButton) submitButton.disabled = false;
+        await refreshData().catch(() => {});
+        renderProductsList();
       }
     });
   };
