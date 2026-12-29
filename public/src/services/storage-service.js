@@ -63,7 +63,7 @@ async function workerRequest(path, body) {
 export async function uploadEntityImage(entityType, entityId, file) {
   validateImageFile(file);
 
-  if (!['products', 'materials'].includes(entityType)) {
+  if (!['products', 'materials', 'logos'].includes(entityType)) {
     throw new Error('Tipo de registro no válido para subir imágenes.');
   }
   if (!entityId || typeof entityId !== 'string') {
