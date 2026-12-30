@@ -1,5 +1,5 @@
 import { db, auth } from './firebase-init.js';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { validatePriceAmount } from '../utils/validators.js';
 import {
   getProducts as getInventoryProducts,
@@ -20,6 +20,8 @@ export const PRICING_DEFAULT = {
   fixedAdditionBelow: 1000,
   fixedAdditionAbove: 1500
 };
+
+const SUPPORTED_CURRENCIES = ['ARS', 'USD', 'EUR', 'MXN'];
 
 const DEFAULT_BUSINESS_CONFIG = {
   businessType: 'revendedor',
@@ -48,6 +50,27 @@ export const getBusinessConfig = async () => {
   };
 };
 
+const backfillLegacySalesCurrency = async (currency) => {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Usuario no autenticado.');
+
+  const salesCollection = collection(db, 'users', user.uid, 'sales');
+  const snapshot = await getDocs(salesCollection);
+  const legacySales = snapshot.docs.filter((saleDocument) => {
+    const sale = saleDocument.data();
+    return !sale.currency;
+  });
+
+  // Firestore permite hasta 500 escrituras por batch; usamos 450 como margen.
+  for (let index = 0; index < legacySales.length; index += 450) {
+    const batch = writeBatch(db);
+    legacySales.slice(index, index + 450).forEach((saleDocument) => {
+      batch.update(saleDocument.ref, { currency });
+    });
+    await batch.commit();
+  }
+};
+
 export const saveBusinessConfig = async (config) => {
   if (!config || typeof config !== 'object') {
     throw new Error('La configuración del negocio no es válida.');
@@ -67,7 +90,18 @@ export const saveBusinessConfig = async (config) => {
     throw new Error('El tipo de negocio no es válido.');
   }
 
+  if (!SUPPORTED_CURRENCIES.includes(merged.currency)) {
+    throw new Error('La moneda seleccionada no es válida.');
+  }
+
   validatePricingConfig(merged.pricingConfig);
+
+  // Antes de cambiar la moneda del negocio, fijar la moneda anterior
+  // en las ventas históricas que todavía no tienen ese campo.
+  if (merged.currency !== current.currency) {
+    await backfillLegacySalesCurrency(current.currency || 'ARS');
+  }
+
   await setDoc(getBusinessConfigRef(), merged, { merge: true });
   return merged;
 };

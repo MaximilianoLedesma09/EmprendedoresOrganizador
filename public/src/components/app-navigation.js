@@ -1,3 +1,4 @@
+import { getPendingReminders } from '../services/event-service.js';
 import { auth } from '../services/firebase-init.js';
 import { signOut } from 'firebase/auth';
 
@@ -72,6 +73,7 @@ export function createNavigation(activeRoute = '') {
       <a href="#reminders" class="navigation-link ${activeRoute === '#reminders' ? 'active' : ''}">
         <span class="navigation-icon">🔔</span>
         <span>Recordatorios</span>
+        <span class="navigation-reminder-badge" id="navigation-reminder-badge" aria-label="Recordatorios pendientes" hidden>0</span>
       </a>
 
       <a href="#settings" class="navigation-link ${activeRoute === '#settings' ? 'active' : ''}">
@@ -131,6 +133,22 @@ export function createNavigation(activeRoute = '') {
 
     });
   });
+
+  // Indicador de recordatorios pendientes.
+  const refreshReminderBadge = async () => {
+    const badge = navigation.querySelector('#navigation-reminder-badge');
+    if (!badge) return;
+    try {
+      const pending = await getPendingReminders();
+      badge.textContent = String(pending.length);
+      badge.hidden = pending.length === 0;
+    } catch (error) {
+      console.warn('No se pudo actualizar el contador de recordatorios:', error);
+    }
+  };
+  refreshReminderBadge();
+  const onRemindersUpdated = () => refreshReminderBadge();
+  window.addEventListener('mi-organizador:reminders-updated', onRemindersUpdated);
 
   // Logout
   const logoutButton = navigation.querySelector('#navigation-logout');

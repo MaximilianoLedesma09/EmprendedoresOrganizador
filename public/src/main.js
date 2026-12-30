@@ -2,6 +2,7 @@
 import { auth } from './services/firebase-init.js';
 import { onAuthStateChanged } from 'firebase/auth';
 import { initRouter, navigateTo } from './router.js';
+import { startReminderNotifications, stopReminderNotifications } from './services/reminder-notification-service.js';
 
 console.log('Aplicación iniciada');
 
@@ -10,6 +11,7 @@ initRouter();
 onAuthStateChanged(auth, (user) => {
   if (user) {
     console.log('Usuario logueado:', user.email);
+    startReminderNotifications();
     const hash = window.location.hash;
     if (hash === '#login' || hash === '#register' || !hash) {
       window.location.hash = '#dashboard';
@@ -18,6 +20,7 @@ onAuthStateChanged(auth, (user) => {
     }
   } else {
     console.log('Usuario no logueado');
+    stopReminderNotifications();
     window.location.hash = '#login';
   }
 });

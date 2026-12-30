@@ -9,6 +9,7 @@ const routes = {
   // Aplicación
   '#dashboard': () => import('./views/dashboard.js'),
   '#calendar': () => import('./views/calendar.js'),
+  '#reminders': () => import('./views/reminders.js'),
   '#settings': () => import('./views/settings.js'),
   '#metrics': () => import('./views/metrics.js'),
   '#sales': () => import('./views/sales.js'),

@@ -36,13 +36,13 @@ export default function salesView() {
   */
 
   const formatCurrency =
-    (value) => {
+    (value, currency = config?.currency || 'ARS') => {
 
       return new Intl.NumberFormat(
         'es-AR',
         {
           style: 'currency',
-          currency: 'ARS'
+          currency
         }
       ).format(
         Number(value) || 0
@@ -64,6 +64,8 @@ export default function salesView() {
 
 
     try {
+
+      config = await getBusinessConfig();
 
       products =
         await getProducts();
@@ -734,7 +736,8 @@ export default function salesView() {
                     Ganancia:
 
                     ${formatCurrency(
-                      sale.profit
+                      sale.profit,
+                      sale.currency || config?.currency || 'ARS'
                     )}
 
                   </p>
@@ -743,7 +746,8 @@ export default function salesView() {
                   <strong>
 
                     ${formatCurrency(
-                      sale.total
+                      sale.total,
+                      sale.currency || config?.currency || 'ARS'
                     )}
 
                   </strong>

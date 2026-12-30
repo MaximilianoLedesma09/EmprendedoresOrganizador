@@ -49,7 +49,7 @@ export default function inventoryView() {
       'es-AR',
       {
         style: 'currency',
-        currency: 'ARS',
+        currency: config?.currency || 'ARS',
         minimumFractionDigits: 0,
         maximumFractionDigits: 0
       }
@@ -207,7 +207,7 @@ export default function inventoryView() {
     try {
       config = await getBusinessConfig();
     } catch {
-      config = { businessType: 'revendedor' };
+      config = { businessType: 'revendedor', currency: 'ARS' };
     }
 
     container.innerHTML = `
