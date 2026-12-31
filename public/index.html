@@ -9,14 +9,67 @@
   <link rel="preconnect" href="https://storage.googleapis.com" />
   <!-- Manifest PWA -->
   <link rel="manifest" href="/manifest.json" />
-  <!-- Iconos (puedes poner un favicon.ico) -->
+  <meta name="theme-color" content="#6200ea" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="MiOrg" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <!-- Iconos de la aplicación -->
   <link rel="icon" href="/icons/favicon.ico" />
+  <link rel="apple-touch-icon" href="/icons/icon-180x180.png" />
   <!-- Estilos base (mínimos) -->
   <link rel="stylesheet" href="/styles/style.css" />
 </head>
 <body>
+  <div class="pwa-notices" aria-live="polite">
+    <div class="pwa-notice pwa-notice--offline" id="pwa-connection-notice" role="status" hidden></div>
+    <div class="pwa-notice pwa-notice--online" id="pwa-restored-notice" role="status" hidden></div>
+    <div class="pwa-notice pwa-notice--update" id="pwa-update-notice" role="status" hidden>
+      <span>Hay una actualización. Al actualizar, se recargarán las pestañas abiertas; guardá antes cualquier cambio.</span>
+      <div class="pwa-notice-actions">
+        <button type="button" id="pwa-update-accept">Actualizar</button>
+        <button type="button" id="pwa-update-dismiss">Ahora no</button>
+      </div>
+    </div>
+    <div class="pwa-notice pwa-notice--install" id="pwa-install-notice" hidden>
+      <span>Instalá Mi Organizador en tu dispositivo.</span>
+      <button type="button" id="pwa-install">Instalar</button>
+    </div>
+  </div>
+  <script>
+    (() => {
+      const offlineNotice = document.getElementById('pwa-connection-notice');
+      const restoredNotice = document.getElementById('pwa-restored-notice');
+      let wasOffline = !navigator.onLine;
+      let restoredTimer = null;
+
+      const updateConnectionNotice = () => {
+        if (!navigator.onLine) {
+          wasOffline = true;
+          restoredNotice.hidden = true;
+          window.clearTimeout(restoredTimer);
+          offlineNotice.textContent = 'Sin conexión. Los datos pueden estar desactualizados. Las ventas, las imágenes y otras operaciones que requieren respuesta del servidor no están disponibles. No des por guardado un cambio si la pantalla no confirmó el resultado.';
+          offlineNotice.hidden = false;
+          return;
+        }
+
+        offlineNotice.hidden = true;
+        if (wasOffline) {
+          wasOffline = false;
+          restoredNotice.textContent = 'Conexión recuperada. Reintentá las operaciones que no se completaron.';
+          restoredNotice.hidden = false;
+          window.clearTimeout(restoredTimer);
+          restoredTimer = window.setTimeout(() => {
+            restoredNotice.hidden = true;
+          }, 6000);
+        }
+      };
+
+      window.addEventListener('offline', updateConnectionNotice);
+      window.addEventListener('online', updateConnectionNotice);
+      updateConnectionNotice();
+    })();
+  </script>
   <div id="app"></div>
-  <!-- Cargamos el punto de entrada como módulo -->
   <script type="importmap">
     {
       "imports": {
@@ -29,6 +82,113 @@
       }
     }
   </script>
-  <script type="module" src="/src/main.js"></script>
+  <!-- Esperar a que el Service Worker controle la página antes de cargar módulos externos. -->
+  <script type="module">
+    const loadApplication = () => import('/src/main.js');
+    const updateNotice = document.getElementById('pwa-update-notice');
+    const installNotice = document.getElementById('pwa-install-notice');
+    const installButton = document.getElementById('pwa-install');
+    const waitFor = (promise, timeoutMs) => new Promise(resolve => {
+      const timeout = window.setTimeout(() => resolve(null), timeoutMs);
+      promise.then(
+        value => {
+          window.clearTimeout(timeout);
+          resolve(value);
+        },
+        () => {
+          window.clearTimeout(timeout);
+          resolve(null);
+        }
+      );
+    });
+
+    let installPrompt = null;
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+
+    if (!isStandalone) {
+      window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        installPrompt = event;
+        installNotice.hidden = false;
+      });
+
+      installButton.addEventListener('click', async () => {
+        if (!installPrompt) return;
+        try {
+          await installPrompt.prompt();
+          await installPrompt.userChoice;
+          installPrompt = null;
+          installNotice.hidden = true;
+        } catch (error) {
+          console.warn('No se pudo iniciar la instalación:', error);
+        }
+      });
+    }
+
+    window.addEventListener('appinstalled', () => {
+      installPrompt = null;
+      installNotice.hidden = true;
+    });
+
+    const setupUpdatePrompt = (registration) => {
+      const acceptButton = document.getElementById('pwa-update-accept');
+      const dismissButton = document.getElementById('pwa-update-dismiss');
+      const showUpdateNotice = () => {
+        if (registration.waiting && navigator.serviceWorker.controller) {
+          updateNotice.hidden = false;
+        }
+      };
+
+      registration.addEventListener('updatefound', () => {
+        const installingWorker = registration.installing;
+        installingWorker?.addEventListener('statechange', () => {
+          if (installingWorker.state === 'installed') showUpdateNotice();
+        });
+      });
+      showUpdateNotice();
+
+      dismissButton.addEventListener('click', () => {
+        updateNotice.hidden = true;
+      });
+      acceptButton.addEventListener('click', () => {
+        const waitingWorker = registration.waiting;
+        if (!waitingWorker) {
+          updateNotice.hidden = true;
+          return;
+        }
+        acceptButton.disabled = true;
+        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      });
+
+      registration.update().catch(error => {
+        console.warn('No se pudo comprobar si hay una actualización:', error);
+      });
+    };
+
+    if ('serviceWorker' in navigator) {
+      try {
+        const registration = await navigator.serviceWorker.register('/sw.js');
+        setupUpdatePrompt(registration);
+        await waitFor(navigator.serviceWorker.ready, 8000);
+
+        if (!navigator.serviceWorker.controller) {
+          await waitFor(new Promise(resolve => {
+            const finish = () => {
+              navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+              resolve();
+            };
+            const onControllerChange = () => finish();
+            navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+            if (navigator.serviceWorker.controller) finish();
+          }), 3000);
+        }
+      } catch (error) {
+        console.error('Error al registrar el Service Worker', error);
+      }
+    }
+
+    await loadApplication();
+  </script>
 </body>
 </html>

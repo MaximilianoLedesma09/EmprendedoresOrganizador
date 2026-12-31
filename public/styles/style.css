@@ -3820,3 +3820,80 @@ a {
     width: 100%;
   }
 }
+
+/* Avisos de estado de la PWA */
+.pwa-notices {
+  position: relative;
+  z-index: 1000;
+}
+
+.pwa-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 1rem;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.pwa-notice[hidden] {
+  display: none;
+}
+
+.pwa-notice--offline {
+  background: #fff4e5;
+  color: #663c00;
+  border-color: #f5c26b;
+}
+
+.pwa-notice--online {
+  background: #e8f5e9;
+  color: #1b5e20;
+  border-color: #a5d6a7;
+}
+
+.pwa-notice--update,
+.pwa-notice--install {
+  background: #f1ecff;
+  color: #3700b3;
+  border-color: #d4c5ff;
+}
+
+.pwa-notice-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.pwa-notice button {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+
+.pwa-notice button:hover,
+.pwa-notice button:focus-visible {
+  background: rgba(98, 0, 234, 0.08);
+}
+
+.pwa-notice button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+@media (max-width: 640px) {
+  .pwa-notice {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pwa-notice-actions {
+    justify-content: center;
+  }
+}
